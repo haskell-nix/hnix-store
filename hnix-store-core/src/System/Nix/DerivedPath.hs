@@ -5,12 +5,14 @@ module System.Nix.DerivedPath (
   , SingleDerivedPath(..)
   , parseSingleDerivedPath
   , singleDerivedPathToText
+  , singleDerivedPathToTextWithCaret
   , DerivedPath(..)
   , ParseOutputsError(..)
   , parseOutputsSpec
   , outputsSpecToText
   , parseDerivedPath
   , derivedPathToText
+  , derivedPathToTextWithCaret
   ) where
 
 import GHC.Generics (Generic)
@@ -85,13 +87,19 @@ outputsSpecToText = \case
         (Data.Set.toList ns)
       )
 
+-- Neither ^ nor ! is valid in a store path name or an output name.
+isOutputSeparator :: Char -> Bool
+isOutputSeparator c = c == '^' || c == '!'
+
+-- | Parse a path such as @/nix/store/...-foo.drv^out@ or
+-- @/nix/store/...-foo.drv!out@
 parseSingleDerivedPath
   :: StoreDir
   -> Text
   -> Either ParseOutputsError SingleDerivedPath
 parseSingleDerivedPath root@(StoreDir sd) path =
   let -- We need to do a bit more legwork for case
-      -- when StoreDir contains '!', which is the delimiter
+      -- when StoreDir contains '^' or '!', which are the delimiters
       -- between store path and output name(s).
       -- (The Arbitrary instance can generate such paths.)
     textRoot = Data.Text.pack
@@ -100,7 +108,7 @@ parseSingleDerivedPath root@(StoreDir sd) path =
   in case Data.Text.stripPrefix textRoot path of
     Nothing -> Left $ ParseOutputsError_NoPrefix root path
     Just woRoot ->
-      case Data.Text.splitOn "!" woRoot of
+      case Data.Text.split isOutputSeparator woRoot of
         [] -> error "internal error, this function should return NonEmpty"
         (pathNoPrefix : outputs) -> Data.List.foldl'
           (liftA2 SingleDerivedPath_Built)
@@ -112,13 +120,15 @@ parseSingleDerivedPath root@(StoreDir sd) path =
                    ))
           (parseOutputName <$> outputs)
 
+-- | Parse a path such as @/nix/store/...-foo.drv^out,dev@ or
+-- @/nix/store/...-foo.drv!out,dev@
 parseDerivedPath
   :: StoreDir
   -> Text
   -> Either ParseOutputsError DerivedPath
 parseDerivedPath root@(StoreDir sd) path =
   let -- We need to do a bit more legwork for case
-      -- when StoreDir contains '!', which is the delimiter
+      -- when StoreDir contains '^' or '!', which are the delimiters
       -- between store path and output name(s).
       -- (The Arbitrary instance can generate such paths.)
     textRoot = Data.Text.pack
@@ -127,7 +137,7 @@ parseDerivedPath root@(StoreDir sd) path =
   in case Data.Text.stripPrefix textRoot path of
     Nothing -> Left $ ParseOutputsError_NoPrefix root path
     Just woRoot ->
-      case Data.Text.breakOnEnd "!" woRoot of
+      case breakOnLastSeparator woRoot of
         (r, suffix) ->
           if Data.Text.null r
           then DerivedPath_Opaque
@@ -139,28 +149,53 @@ parseDerivedPath root@(StoreDir sd) path =
           else DerivedPath_Built
                <$> parseSingleDerivedPath
                       root
-                      (textRoot <> Data.Text.dropEnd (Data.Text.length "!") r)
+                      (textRoot <> Data.Text.dropEnd 1 r)
                <*> parseOutputsSpec suffix
+ where
+  breakOnLastSeparator t =
+    ( Data.Text.dropWhileEnd (not . isOutputSeparator) t
+    , Data.Text.takeWhileEnd (not . isOutputSeparator) t
+    )
 
 convertError
   :: Either InvalidPathError a
   -> Either ParseOutputsError a
 convertError = Data.Bifunctor.first ParseOutputsError_InvalidPath
 
+-- | Render a path such as @/nix/store/...-foo.drv!out@. The daemon
+-- protocol, @nix-store@ and @nix-build@ use this format.
 singleDerivedPathToText :: StoreDir -> SingleDerivedPath -> Text
-singleDerivedPathToText root = \case
+singleDerivedPathToText = singleDerivedPathToTextWith "!"
+
+-- | Render a path such as @/nix/store/...-foo.drv^out@. The @nix@ command
+-- uses this format.
+singleDerivedPathToTextWithCaret :: StoreDir -> SingleDerivedPath -> Text
+singleDerivedPathToTextWithCaret = singleDerivedPathToTextWith "^"
+
+singleDerivedPathToTextWith :: Text -> StoreDir -> SingleDerivedPath -> Text
+singleDerivedPathToTextWith separator root = \case
   SingleDerivedPath_Opaque p ->
     System.Nix.StorePath.storePathToText root p
   SingleDerivedPath_Built p o ->
-    singleDerivedPathToText root p
-    <> "!"
+    singleDerivedPathToTextWith separator root p
+    <> separator
     <> System.Nix.OutputName.outputNameToText o
 
+-- | Render a path such as @/nix/store/...-foo.drv!out,dev@. The daemon
+-- protocol, @nix-store@ and @nix-build@ use this format.
 derivedPathToText :: StoreDir -> DerivedPath -> Text
-derivedPathToText root = \case
+derivedPathToText = derivedPathToTextWith "!"
+
+-- | Render a path such as @/nix/store/...-foo.drv^out,dev@. The @nix@
+-- command uses this format.
+derivedPathToTextWithCaret :: StoreDir -> DerivedPath -> Text
+derivedPathToTextWithCaret = derivedPathToTextWith "^"
+
+derivedPathToTextWith :: Text -> StoreDir -> DerivedPath -> Text
+derivedPathToTextWith separator root = \case
   DerivedPath_Opaque p ->
     System.Nix.StorePath.storePathToText root p
   DerivedPath_Built p os ->
-    singleDerivedPathToText root p
-    <> "!"
+    singleDerivedPathToTextWith separator root p
+    <> separator
     <> outputsSpecToText os

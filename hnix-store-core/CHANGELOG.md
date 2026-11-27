@@ -1,5 +1,11 @@
 # [next](https://github.com/haskell-nix/hnix-store/compare/core-0.9.0.0...master) 2026-MM-DD
 
+* Additions:
+   * `singleDerivedPathToTextWithCaret` and `derivedPathToTextWithCaret`, which write `^` between a derivation and its outputs, for the `nix` command. `singleDerivedPathToText` and `derivedPathToText` still write `!`.
+
+* Changes:
+   * `parseSingleDerivedPath` and `parseDerivedPath` accept `^` as well as `!` between a derivation and its outputs
+
 # [0.9.0.0](https://github.com/haskell-nix/hnix-store/compare/core-0.8.0.0...core-0.9.0.0) 2026-10-21
 
 Up to date with the latest data structure changes in upstream Nix as of `25405812fc5ce64b719dace172c21d2301829deb.`
