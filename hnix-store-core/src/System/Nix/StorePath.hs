@@ -21,6 +21,7 @@ module System.Nix.StorePath
   , InvalidNameError(..)
   , mkStorePathName
   , parseNameText
+  , storePathNameMaxLength
     -- * Reason why a path is not valid
   , InvalidPathError(..)
   , -- * Rendering out 'StorePath's
@@ -165,7 +166,7 @@ parseNameText n
     = Left EmptyName
   | Data.Text.head n == '.'
     = Left LeadingDot
-  | nLength > 211
+  | nLength > storePathNameMaxLength
     = Left $ NameTooLong nLength
   | not $ Data.Text.null invalidCharacters
     = Left $ InvalidCharacters invalidCharacters
@@ -182,6 +183,11 @@ validStorePathNameChar c =
     , Data.Char.isDigit
     , (`elem` ("+-._?=" :: String))
     ]
+
+-- | The maximum length of a store path name or output name,
+-- @StorePath::MaxPathLen@ in Nix
+storePathNameMaxLength :: Int
+storePathNameMaxLength = 211
 
 -- | Copied from @RawFilePath@ in the @unix@ package, duplicated here
 -- to avoid the dependency.
