@@ -4,6 +4,7 @@
    * `singleDerivedPathToTextWithCaret` and `derivedPathToTextWithCaret`, which write `^` between a derivation and its outputs, for the `nix` command. `singleDerivedPathToText` and `derivedPathToText` still write `!`.
    * `storePathNameMaxLength` in `System.Nix.StorePath`
    * `parsePathAndSubpathFromText` in `System.Nix.StorePath`, which splits a path in the store into the store path and the rest
+   * `decodeDigestByLength` in `System.Nix.Hash`, which decodes a digest in base 16, Nix's base 32 or base 64, depending on its length
 
 * Changes:
    * `parseSingleDerivedPath` and `parseDerivedPath` accept `^` as well as `!` between a derivation and its outputs
