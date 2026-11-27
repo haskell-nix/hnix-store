@@ -1,5 +1,8 @@
 # [next](https://github.com/haskell-nix/hnix-store/compare/remote-0.8.0.0...master) 2026-MM-DD
 
+* Additions:
+   * `runStoreConnectionWithVersion` and `runStoreSocketWithVersion`, which connect with a custom protocol version, for example `builderRpcV0`
+
 * Changes:
    * `buildDerivation` fails with `RemoteStoreError_DynamicDerivationInput` instead of a parse error if an input is an output of a dynamic derivation
 
