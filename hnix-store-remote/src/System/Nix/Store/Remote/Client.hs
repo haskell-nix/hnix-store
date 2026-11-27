@@ -147,12 +147,19 @@ addTempRoot
   -> m ()
 addTempRoot = void . doReq . AddTempRoot
 
--- | Add indirect garbage collector root.
+-- | Register the store path itself as a garbage collector root, which stays
+-- until its link in the daemon's @gcroots/auto@ directory is deleted. To
+-- register a symlink to a store path, send 'AddIndirectRoot'.
 addIndirectRoot
   :: MonadRemoteStore m
   => StorePath
   -> m ()
-addIndirectRoot = void . doReq . AddIndirectRoot
+addIndirectRoot path = do
+  storeDir <- getStoreDir
+  void
+    $ doReq
+    $ AddIndirectRoot
+    $ System.Nix.StorePath.storePathToRawFilePath storeDir path
 
 -- | Build a derivation available at @StorePath@
 buildDerivation

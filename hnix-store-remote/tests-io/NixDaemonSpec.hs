@@ -28,6 +28,7 @@ import System.Nix.StorePath.Metadata (Metadata(..))
 import System.Nix.Store.Remote
 import System.Nix.Store.Remote.MonadStore (RemoteStoreError(..))
 import System.Nix.Store.Remote.Server (WorkerHelper)
+import System.Posix.ByteString (RawFilePath)
 import System.Process (CreateProcess(..), ProcessHandle)
 import Control.Concurrent qualified
 import Control.Exception qualified
@@ -286,6 +287,23 @@ withPath action = do
       RepairMode_DontRepair
   action path
 
+-- | Create the symlink @indirect-root@ in the working directory, which points
+-- to the store path, and add it as an indirect root
+addSymlinkAsRoot
+  :: MonadRemoteStore m
+  => StorePath
+  -> m RawFilePath
+addSymlinkAsRoot path = do
+  storeDir <- getStoreDir
+  symlink <- liftIO $ System.Directory.makeAbsolute "indirect-root"
+  liftIO $
+    System.Directory.createFileLink
+      (System.Nix.StorePath.storePathToFilePath storeDir path)
+      symlink
+  let rawSymlink = Data.ByteString.Char8.pack symlink
+  _ <- doReq $ AddIndirectRoot rawSymlink
+  pure rawSymlink
+
 -- | dummy path, adds <tmp>/dummy with "Hello World" contents
 dummy :: MonadRemoteStore m => m StorePath
 dummy = do
@@ -419,6 +437,12 @@ makeProtoSpec f flavor = around f $ do
 
   context "addIndirectRoot" $
     itRights "simple addition" $ withPath addIndirectRoot
+
+  context "AddIndirectRoot" $
+    itRights "adds a symlink as a root" $ withPath $ \path -> do
+      symlink <- addSymlinkAsRoot path
+      roots <- findRoots
+      Data.Map.lookup (GCRoot_Path symlink) roots `shouldBe` Just path
 
   let toDerivedPathSet p = Data.Set.fromList [DerivedPath_Opaque p]
 

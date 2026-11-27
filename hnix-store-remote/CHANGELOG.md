@@ -6,6 +6,7 @@
 * Changes:
    * The handshake fails with `RemoteStoreError_ClientVersionTooOld` if the client offers a protocol version older than 1.37, instead of waiting for fields that the daemon doesn't send
    * `buildDerivation` fails with `RemoteStoreError_DynamicDerivationInput` instead of a parse error if an input is an output of a dynamic derivation
+   * The `AddIndirectRoot` request takes the absolute path of a symlink, as a `RawFilePath`, instead of a `StorePath`. `addIndirectRoot` still takes a `StorePath`.
 
 # [0.8.0.0](https://github.com/haskell-nix/hnix-store/compare/remote-0.7.0.0...remote-0.8.0.0) 2026-10-21
 
