@@ -1,8 +1,11 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 module StorePathSpec where
 
-import Test.Hspec (Spec, describe)
+import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.QuickCheck (prop)
 import Test.Hspec.Nix (roundtrips)
+import Test.QuickCheck ((===))
 
 import System.Nix.Arbitrary ()
 import System.Nix.StorePath
@@ -39,3 +42,14 @@ spec = do
       roundtrips
         storePathBaseToText
         parseBasePathFromText
+
+  describe "parsePathAndSubpathFromText" $ do
+    prop "splits a path into the store path and the rest" $
+      \storeDir storePath segments ->
+        let subpath = foldMap (("/" <>) . unStorePathName) (segments :: [StorePathName])
+        in parsePathAndSubpathFromText storeDir (storePathToText storeDir storePath <> subpath)
+             === Right (storePath, subpath)
+
+    it "rejects a path outside the store" $
+      parsePathAndSubpathFromText (StoreDir "/nix/store") "/usr/bin/ld"
+        `shouldBe` Left (RootDirMismatch (StoreDir "/nix/store") (StoreDir "/usr/bin"))

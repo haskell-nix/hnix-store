@@ -3,6 +3,7 @@
 * Additions:
    * `singleDerivedPathToTextWithCaret` and `derivedPathToTextWithCaret`, which write `^` between a derivation and its outputs, for the `nix` command. `singleDerivedPathToText` and `derivedPathToText` still write `!`.
    * `storePathNameMaxLength` in `System.Nix.StorePath`
+   * `parsePathAndSubpathFromText` in `System.Nix.StorePath`, which splits a path in the store into the store path and the rest
 
 * Changes:
    * `parseSingleDerivedPath` and `parseDerivedPath` accept `^` as well as `!` between a derivation and its outputs
