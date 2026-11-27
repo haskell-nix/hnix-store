@@ -123,6 +123,7 @@ library
 --    , directory
     , dlist >= 1.0
     , exceptions
+    , filepath
     , generic-arbitrary < 1.1
     , hashable
     , lattices
@@ -177,6 +178,7 @@ test-suite remote
       EnumSpec
       FileSystemSpec
       NixSerializerSpec
+      StoreConnectionSpec
   build-tool-depends:
     hspec-discover:hspec-discover
   build-depends:

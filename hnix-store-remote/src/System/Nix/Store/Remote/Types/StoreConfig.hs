@@ -5,11 +5,13 @@ module System.Nix.Store.Remote.Types.StoreConfig
   , StoreSocketPath(..)
   , StoreTCP(..)
   , StoreConnection(..)
+  , StoreConnectionError(..)
   , HasStoreSocket(..)
   ) where
 
 import Data.Default.Class (Default(def))
 import Data.String (IsString)
+import Data.Text (Text)
 import GHC.Generics (Generic)
 import Network.Socket (Socket)
 import System.Nix.StorePath (HasStoreDir(..), StoreDir)
@@ -55,6 +57,17 @@ data StoreTCP = StoreTCP
 data StoreConnection
   = StoreConnection_Socket StoreSocketPath
   | StoreConnection_TCP StoreTCP
+  deriving (Eq, Generic, Ord, Show)
+
+-- | Reason why a Nix store URL can't be used as a 'StoreConnection'
+data StoreConnectionError
+  = StoreConnectionError_InvalidSocketPath Text
+  -- ^ The path after @unix://@ isn't an absolute, percent-encoded path
+  | StoreConnectionError_NotADaemon Text
+  -- ^ The URL is that of another type of store, such as @local@ or @ssh-ng://@
+  | StoreConnectionError_SettingWithoutSocketPath Text
+  -- ^ The URL has this setting, which changes the path of the default socket
+  -- in some versions of Nix
   deriving (Eq, Generic, Ord, Show)
 
 instance Default StoreConnection where
