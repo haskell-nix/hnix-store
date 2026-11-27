@@ -6,6 +6,7 @@ module System.Nix.Store.Remote.Client
   , addSignatures
   , addTempRoot
   , addIndirectRoot
+  , addPermRoot
   , buildPaths
   , buildDerivation
   , collectGarbage
@@ -30,7 +31,8 @@ module System.Nix.Store.Remote.Client
   , module System.Nix.Store.Remote.Client.Core
   ) where
 
-import Control.Monad (void, when)
+import Control.Exception (IOException, SomeException(..), try, tryJust)
+import Control.Monad (guard, unless, void, when)
 import Control.Monad.Except (throwError)
 import Data.ByteString (ByteString)
 import Data.HashSet (HashSet)
@@ -49,6 +51,7 @@ import System.Nix.OutputName (OutputName)
 import System.Nix.Signature (Signature)
 import System.Nix.StorePath (StorePath, StorePathHashPart, StorePathName)
 import System.Nix.StorePath.Metadata (Metadata)
+import System.Nix.Store.Remote.FileSystem (canonicalAbsolutePath, replaceSymbolicLink)
 import System.Nix.Store.Remote.MonadStore
 import System.Nix.Store.Remote.Types.GC (GCOptions, GCResult, GCRoot)
 import System.Nix.Store.Remote.Types.CheckMode (CheckMode)
@@ -63,9 +66,14 @@ import System.Nix.Store.Types (RepairMode(..))
 
 import Control.Monad.IO.Class qualified
 import Data.Attoparsec.Text qualified
+import Data.ByteString qualified
+import Data.ByteString.Char8 qualified
 import Data.Text.IO qualified
+import System.IO.Error qualified
 import System.Nix.Derivation qualified
 import System.Nix.StorePath qualified
+import System.Posix.ByteString (RawFilePath)
+import System.Posix.ByteString qualified
 
 -- | Add `NarSource` to the store
 addToStore
@@ -148,8 +156,8 @@ addTempRoot
 addTempRoot = void . doReq . AddTempRoot
 
 -- | Register the store path itself as a garbage collector root, which stays
--- until its link in the daemon's @gcroots/auto@ directory is deleted. To
--- register a symlink to a store path, send 'AddIndirectRoot'.
+-- until its link in the daemon's @gcroots/auto@ directory is deleted. Use
+-- 'addPermRoot' for a root that goes away with a symlink of your own.
 addIndirectRoot
   :: MonadRemoteStore m
   => StorePath
@@ -160,6 +168,52 @@ addIndirectRoot path = do
     $ doReq
     $ AddIndirectRoot
     $ System.Nix.StorePath.storePathToRawFilePath storeDir path
+
+-- | Create a symlink to the store path, and missing parent directories, and
+-- register it as an indirect garbage collector root. Returns the symlink's
+-- absolute path. Replaces an existing symlink into the store, but fails if
+-- any other file exists at the path, or if the path is in the store.
+addPermRoot
+  :: MonadRemoteStore m
+  => StorePath
+  -> RawFilePath
+  -> m RawFilePath
+addPermRoot storePath link = do
+  storeDir <- getStoreDir
+  let isInStore = Data.ByteString.isPrefixOf
+        (System.Nix.StorePath.unStoreDir storeDir <> Data.ByteString.Char8.pack "/")
+  gcRoot <- liftFileSystem $ canonicalAbsolutePath link
+  when (isInStore gcRoot) $
+    throwError $ RemoteStoreError_GCRootInStore gcRoot
+
+  addTempRoot storePath
+
+  existingFile <-
+    liftFileSystem
+    $ tryJust (guard . System.IO.Error.isDoesNotExistError)
+    $ System.Posix.ByteString.getSymbolicLinkStatus gcRoot
+  case existingFile of
+    Left () -> pure ()
+    Right status -> do
+      linksIntoStore <-
+        if System.Posix.ByteString.isSymbolicLink status
+        then isInStore <$> liftFileSystem (System.Posix.ByteString.readSymbolicLink gcRoot)
+        else pure False
+      unless linksIntoStore $
+        throwError $ RemoteStoreError_GCRootExists gcRoot
+
+  liftFileSystem
+    $ replaceSymbolicLink
+        (System.Nix.StorePath.storePathToRawFilePath storeDir storePath)
+        gcRoot
+  _ <- doReq $ AddIndirectRoot gcRoot
+  pure gcRoot
+ where
+  liftFileSystem action =
+    Control.Monad.IO.Class.liftIO (try action)
+    >>= either
+          (\ioException -> throwError $ RemoteStoreError_IOException $ SomeException (ioException :: IOException))
+          pure
 
 -- | Build a derivation available at @StorePath@
 buildDerivation

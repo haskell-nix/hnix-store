@@ -444,6 +444,38 @@ makeProtoSpec f flavor = around f $ do
       roots <- findRoots
       Data.Map.lookup (GCRoot_Path symlink) roots `shouldBe` Just path
 
+  context "addPermRoot" $ do
+    itRights "creates the symlink and adds it as a root" $ withPath $ \path -> do
+      root <- addPermRoot path (Data.ByteString.Char8.pack "permanent-root")
+      absoluteRoot <- liftIO $ Data.ByteString.Char8.pack <$> System.Directory.makeAbsolute "permanent-root"
+      root `shouldBe` absoluteRoot
+      roots <- findRoots
+      Data.Map.lookup (GCRoot_Path absoluteRoot) roots `shouldBe` Just path
+
+    itRights "adds the path without .. as a root" $ withPath $ \path -> do
+      liftIO $ System.Directory.createDirectoryIfMissing True "real/directory"
+      liftIO $ System.Directory.createDirectoryLink "real/directory" "link"
+      root <- addPermRoot path (Data.ByteString.Char8.pack "link/../permanent-root")
+      absoluteRoot <- liftIO $ Data.ByteString.Char8.pack <$> System.Directory.makeAbsolute "permanent-root"
+      root `shouldBe` absoluteRoot
+      roots <- findRoots
+      Data.Map.lookup (GCRoot_Path absoluteRoot) roots `shouldBe` Just path
+
+    itRights "replaces a root" $ withPath $ \path -> do
+      otherPath <- dummy
+      _ <- addPermRoot otherPath (Data.ByteString.Char8.pack "permanent-root")
+      root <- addPermRoot path (Data.ByteString.Char8.pack "permanent-root")
+      roots <- findRoots
+      Data.Map.lookup (GCRoot_Path root) roots `shouldBe` Just path
+
+    itLefts "refuses to replace a file" $ withPath $ \path -> do
+      liftIO $ writeFile "not-a-link" ""
+      addPermRoot path (Data.ByteString.Char8.pack "not-a-link")
+
+    itLefts "returns an error if it can't create the symlink" $ withPath $ \path -> do
+      liftIO $ writeFile "not-a-directory" ""
+      addPermRoot path (Data.ByteString.Char8.pack "not-a-directory/root")
+
   let toDerivedPathSet p = Data.Set.fromList [DerivedPath_Opaque p]
 
   context "buildPaths" $ do

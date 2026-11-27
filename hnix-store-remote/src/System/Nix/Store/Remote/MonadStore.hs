@@ -32,6 +32,7 @@ import System.Nix.Store.Remote.Serializer (HandshakeSError, LoggerSError, Reques
 import System.Nix.Store.Remote.Types.Logger (Logger, ErrorInfo)
 import System.Nix.Store.Remote.Types.ProtoVersion (HasProtoVersion(..), ProtoFeature, ProtoVersion)
 import System.Nix.Store.Remote.Types.StoreConfig (ProtoStoreConfig(..))
+import System.Posix.ByteString (RawFilePath)
 
 import Data.DList qualified
 
@@ -66,6 +67,8 @@ data RemoteStoreError
   | RemoteStoreError_Disconnected
   | RemoteStoreError_DynamicDerivationInput StorePath -- ^ @buildDerivation@ can't use an output of a dynamic derivation as an input. The path is the derivation that creates the dynamic one.
   | RemoteStoreError_GetAddrInfoFailed
+  | RemoteStoreError_GCRootInStore RawFilePath -- ^ The path given to @addPermRoot@ is in the store
+  | RemoteStoreError_GCRootExists RawFilePath -- ^ The path given to @addPermRoot@ exists and isn't a symlink into the store
   | RemoteStoreError_GenericIncrementalLeftovers String ByteString -- when there are bytes left over after genericIncremental parser is done, (Done x leftover), first param is show x
   | RemoteStoreError_GenericIncrementalFail String ByteString -- when genericIncremental parser returns ((Fail msg leftover) :: Result)
   | RemoteStoreError_SerializerGet SError

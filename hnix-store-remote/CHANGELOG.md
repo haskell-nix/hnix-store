@@ -2,6 +2,7 @@
 
 * Additions:
    * `runStoreConnectionWithVersion` and `runStoreSocketWithVersion`, which connect with a custom protocol version, for example `builderRpcV0`
+   * `addPermRoot`, which creates a symlink to a store path and adds it as an indirect garbage collector root, with the errors `RemoteStoreError_GCRootInStore` and `RemoteStoreError_GCRootExists`
 
 * Changes:
    * The handshake fails with `RemoteStoreError_ClientVersionTooOld` if the client offers a protocol version older than 1.37, instead of waiting for fields that the daemon doesn't send
