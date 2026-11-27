@@ -39,13 +39,13 @@ shortEnoughOutputName drvName =
     out
   else do
     len <- choose (1, availableSpace)
-    oneof [out, shorten len <$> arbitrary]
+    -- A name such as .ab isn't valid anymore after shortening it to its dot.
+    oneof [out, (shorten len <$> arbitrary) `suchThatMap` either (const Nothing) Just]
  where
   nameLen = Data.Text.length (unStorePathName drvName)
   availableSpace = 211 - nameLen - 1 -- for the - in <drvName>-<outputname>
-  out = pure $ toOutputName $ pack "out"
-  shorten n = toOutputName . Data.Text.take n . outputNameToText
-  toOutputName = OutputName . either undefined id . mkStorePathName
+  out = pure $ either undefined id $ mkOutputName $ pack "out"
+  shorten n = mkOutputName . Data.Text.take n . outputNameToText
 
 -- | Also ensures at least one output
 shortEnoughOutputsName :: Arbitrary a => StorePathName -> Gen (Map OutputName a)

@@ -100,9 +100,9 @@ instance Show StorePath where
 
 -- | The name portion of a Nix path.
 --
--- 'unStorePathName' must only contain a-zA-Z0-9+._?=-, can't start
--- with a -, and must have at least one character (i.e. it must match
--- 'storePathNameRegex').
+-- 'unStorePathName' must only contain a-zA-Z0-9+._?=-, must have between
+-- one and 'storePathNameMaxLength' characters, and its first
+-- dash-separated component can't be @.@ or @..@.
 newtype StorePathName = StorePathName
   { -- | Extract the contents of the name.
     unStorePathName :: Text
@@ -142,6 +142,7 @@ data InvalidNameError
   = EmptyName
   | NameTooLong Int
   | LeadingDot
+  -- ^ The first dash-separated component is @.@ or @..@
   | InvalidCharacters Text
   deriving (Eq, Generic, Hashable, Ord, Show)
 
@@ -165,7 +166,7 @@ parseNameText :: Text -> Either InvalidNameError Text
 parseNameText n
   | n == ""
     = Left EmptyName
-  | Data.Text.head n == '.'
+  | firstComponent == "." || firstComponent == ".."
     = Left LeadingDot
   | nLength > storePathNameMaxLength
     = Left $ NameTooLong nLength
@@ -175,6 +176,7 @@ parseNameText n
  where
   invalidCharacters = Data.Text.filter (not . validStorePathNameChar) n
   nLength = Data.Text.length n
+  firstComponent = Data.Text.takeWhile (/= '-') n
 
 validStorePathNameChar :: Char -> Bool
 validStorePathNameChar c =
@@ -378,8 +380,8 @@ pathParser expectedRoot = do
 
   c0 <-
     Data.Attoparsec.Text.Lazy.satisfy
-      (\c -> c /= '.' && validStorePathNameChar c)
-      <?> "Leading path name character is a dot or invalid character"
+      validStorePathNameChar
+      <?> "Leading path name character is invalid"
 
   rest <-
     Data.Attoparsec.Text.Lazy.takeWhile
