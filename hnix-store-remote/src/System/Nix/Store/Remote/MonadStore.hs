@@ -27,7 +27,7 @@ import Data.DList (DList)
 import Data.Word (Word64)
 import Network.Socket (Socket)
 import System.Nix.Nar (NarSource)
-import System.Nix.StorePath (HasStoreDir(..), StoreDir)
+import System.Nix.StorePath (HasStoreDir(..), StoreDir, StorePath)
 import System.Nix.Store.Remote.Serializer (HandshakeSError, LoggerSError, RequestSError, ReplySError, SError)
 import System.Nix.Store.Remote.Types.Logger (Logger, ErrorInfo)
 import System.Nix.Store.Remote.Types.ProtoVersion (HasProtoVersion(..), ProtoFeature, ProtoVersion)
@@ -64,6 +64,7 @@ data RemoteStoreError
   | RemoteStoreError_ClientVersionTooOld
   | RemoteStoreError_DerivationParse String
   | RemoteStoreError_Disconnected
+  | RemoteStoreError_DynamicDerivationInput StorePath -- ^ @buildDerivation@ can't use an output of a dynamic derivation as an input. The path is the derivation that creates the dynamic one.
   | RemoteStoreError_GetAddrInfoFailed
   | RemoteStoreError_GenericIncrementalLeftovers String ByteString -- when there are bytes left over after genericIncremental parser is done, (Done x leftover), first param is show x
   | RemoteStoreError_GenericIncrementalFail String ByteString -- when genericIncremental parser returns ((Fail msg leftover) :: Result)

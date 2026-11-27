@@ -81,10 +81,12 @@ module System.Nix.Derivation.ATerm
       TraditionalDerivation'(..)
     , FreeformDerivationOutput(..)
     , FreeformDerivationOutputs
+    , DerivationInputs(..)
     , TraditionalDerivationInputs(..)
     , DerivedPathMap(..)
 
       -- * Parse derivations
+    , parseDerivation
     , parseTraditionalDerivation
     , parseTraditionalDerivationWith
     , parseFreeformDerivationOutput
@@ -92,6 +94,7 @@ module System.Nix.Derivation.ATerm
     , textParser
 
       -- * Render derivations
+    , buildDerivation
     , buildTraditionalDerivation
     , buildTraditionalDerivationWith
     , buildFreeformDerivationOutput

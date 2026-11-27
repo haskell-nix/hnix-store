@@ -3,7 +3,7 @@ module Derivation where
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Golden (goldenVsFile)
 
-import System.Nix.Derivation.ATerm (parseTraditionalDerivation, buildTraditionalDerivation)
+import System.Nix.Derivation.ATerm (parseDerivation, buildDerivation)
 
 import Data.Default.Class (Default(def))
 import Data.Attoparsec.Text.Lazy qualified
@@ -17,10 +17,10 @@ processDerivation source dest = do
     fail
     (Data.Text.Lazy.IO.writeFile dest
       . Data.Text.Lazy.Builder.toLazyText
-      . buildTraditionalDerivation def
+      . buildDerivation def
     )
     (Data.Attoparsec.Text.Lazy.parseOnly
-      (parseTraditionalDerivation def)
+      (parseDerivation def)
       contents
     )
 

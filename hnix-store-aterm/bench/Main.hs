@@ -24,5 +24,5 @@ benchmarks =
 
     parseExample =
         Data.Attoparsec.Text.Lazy.parse $
-            System.Nix.Derivation.ATerm.parseTraditionalDerivation
+            System.Nix.Derivation.ATerm.parseDerivation
                (StoreDir "/nix/store")
