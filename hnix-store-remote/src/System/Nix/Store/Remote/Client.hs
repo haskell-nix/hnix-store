@@ -8,6 +8,7 @@ module System.Nix.Store.Remote.Client
   , addIndirectRoot
   , addPermRoot
   , buildPaths
+  , buildPathsWithResults
   , buildDerivation
   , collectGarbage
   , ensurePath
@@ -261,6 +262,15 @@ buildPaths
   -> BuildMode
   -> m ()
 buildPaths a b = (void . doReq) (BuildPaths a b)
+
+-- | Like 'buildPaths', but return the result of each path instead of
+-- throwing an error when a build fails.
+buildPathsWithResults
+  :: MonadRemoteStore m
+  => Set DerivedPath
+  -> BuildMode
+  -> m [(DerivedPath, BuildResult)]
+buildPathsWithResults a b = doReq (BuildPathsWithResults a b)
 
 collectGarbage
   :: MonadRemoteStore m

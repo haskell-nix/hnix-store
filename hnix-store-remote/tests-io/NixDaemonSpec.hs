@@ -20,7 +20,7 @@ import Test.Hspec.Nix (forceRight)
 import System.FilePath ((</>))
 import System.Linux.Namespaces (Namespace(..), GroupMapping(..), UserMapping(..))
 import System.Nix.Hash (HashAlgo(HashAlgo_SHA256))
-import System.Nix.Build (BuildMode(..))
+import System.Nix.Build (BuildMode(..), BuildResult(..), BuildSuccess(..), BuildSuccessStatus(..))
 import System.Nix.DerivedPath (DerivedPath(..))
 import System.Nix.ContentAddress (ContentAddressMethod(..))
 import System.Nix.StorePath (StoreDir(..), StorePath)
@@ -487,6 +487,12 @@ makeProtoSpec f flavor = around f $ do
 
     itLefts "build Repair" $ withPath $ \path -> do
       buildPaths (toDerivedPathSet path) BuildMode_Repair
+
+  context "buildPathsWithResults" $
+    itRights "returns the result of a valid path" $ withPath $ \path -> do
+      results <- buildPathsWithResults (toDerivedPathSet path) BuildMode_Normal
+      [(derivedPath, fmap buildSuccessStatus (buildResultStatus result)) | (derivedPath, result) <- results]
+        `shouldBe` [(DerivedPath_Opaque path, Right BuildSuccessStatus_AlreadyValid)]
 
   context "roots" $ context "findRoots" $ do
     itRights "empty roots" (findRoots `shouldReturn` mempty)

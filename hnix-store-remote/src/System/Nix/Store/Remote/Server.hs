@@ -205,6 +205,7 @@ processConnection workerHelper postGreet sock = do
             r@AddIndirectRoot {} -> perform r
             r@BuildDerivation {} -> perform r
             r@BuildPaths {} -> perform r
+            r@BuildPathsWithResults {} -> perform r
             r@CollectGarbage {} -> perform r
             r@EnsurePath {} -> perform r
             r@FindRoots {} -> perform r

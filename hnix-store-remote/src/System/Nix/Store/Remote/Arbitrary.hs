@@ -106,6 +106,7 @@ instance Arbitrary (Some StoreRequest) where
     , Some . AddIndirectRoot  <$> arbitrary
     , Some . AddTempRoot <$> arbitrary
     , Some <$> (BuildPaths <$> arbitrary <*> arbitrary)
+    , Some <$> (BuildPathsWithResults <$> arbitrary <*> arbitrary)
     , do
         path <- arbitrary
         drv <- arbitrary

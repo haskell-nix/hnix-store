@@ -1,6 +1,7 @@
 # [next](https://github.com/haskell-nix/hnix-store/compare/remote-0.8.0.0...master) 2026-MM-DD
 
 * Additions:
+   * `buildPathsWithResults` and the `BuildPathsWithResults` request, which return the result of each path instead of failing when a build fails
    * `runStoreConnectionWithVersion` and `runStoreSocketWithVersion`, which connect with a custom protocol version, for example `builderRpcV0`
    * `storeSocketPathFromEnvironment`, `parseStoreConnection` and `storeConnectionFromEnvironment`, which find the daemon's socket from `NIX_DAEMON_SOCKET_PATH`, `NIX_STATE_DIR` and `NIX_REMOTE`. `StoreConnectionError` says why a URL can't be used.
    * `addPermRoot`, which creates a symlink to a store path and adds it as an indirect garbage collector root, with the errors `RemoteStoreError_GCRootInStore` and `RemoteStoreError_GCRootExists`
