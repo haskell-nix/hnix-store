@@ -196,6 +196,7 @@ test-suite remote
     , hspec
     , QuickCheck
     , temporary
+    , text
     , time
     , transformers
 
