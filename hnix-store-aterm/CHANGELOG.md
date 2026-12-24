@@ -1,6 +1,7 @@
 # [next](https://github.com/haskell-nix/hnix-store/compare/aterm-0.1.0.0...master) 2026-MM-DD
 
 * Additions:
+   * `inputAddressedDerivation`, in the new module `System.Nix.Derivation.OutputPath`, which computes the output paths of an input-addressed derivation. It only supports store paths as inputs, because outputs of other derivations would require reading those derivations.
    * `parseDerivation` and `buildDerivation`, which support inputs that are outputs of dynamic derivations.
      Derivations with such inputs are written as `DrvWithVersion("xp-dyn-drv",...)`, other derivations as `Derive(...)`. `parseDerivation` reads both.
    * Tests against upstream Nix's ATerm test data

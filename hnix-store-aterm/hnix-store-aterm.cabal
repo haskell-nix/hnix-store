@@ -30,6 +30,7 @@ Extra-Source-Files:
     tests/example1.drv
     tests/example2.drv
     tests/example3.drv
+    tests/input-addressed.drv
     upstream-libstore-data/derivation/bad-old-version-dyn-deps.drv
     upstream-libstore-data/derivation/bad-version.drv
     upstream-libstore-data/derivation/dyn-dep-derivation.drv
@@ -49,8 +50,10 @@ Library
     Build-Depends:
         attoparsec      >= 0.12.0.0 && < 0.15,
         base            >= 4.6.0.0  && < 5   ,
+        bytestring,
         constraints-extras,
         containers                     < 0.9 ,
+        crypton,
         deepseq         >= 1.4.0.0  && < 1.6 ,
         dependent-sum,
         hnix-store-core,
@@ -61,6 +64,7 @@ Library
         vector                         < 0.14,
     Exposed-Modules:
         System.Nix.Derivation.ATerm
+        System.Nix.Derivation.OutputPath
         System.Nix.Derivation.Traditional
     Other-Modules:
         System.Nix.Derivation.ATerm.Builder,
@@ -87,6 +91,7 @@ Test-Suite aterm
     Main-Is: Driver.hs
     Other-Modules:
         Derivation
+        OutputPath
         Property
         UpstreamDerivation
     GHC-Options: -Wall
