@@ -76,11 +76,15 @@ import System.Nix.StorePath qualified
 import System.Posix.ByteString (RawFilePath)
 import System.Posix.ByteString qualified
 
--- | Add `NarSource` to the store
+-- | Add a file or a directory to the store.
+--
+-- The `NarSource` has to provide a NAR for `ContentAddressMethod_NixArchive`,
+-- but the raw bytes of the file for `ContentAddressMethod_Flat` and
+-- `ContentAddressMethod_Text`.
 addToStore
   :: MonadRemoteStore m
   => StorePathName        -- ^ Name part of the newly created `StorePath`
-  -> NarSource IO         -- ^ Provide nar stream
+  -> NarSource IO         -- ^ Contents in the format of the `ContentAddressMethod`
   -> ContentAddressMethod -- ^ Content addressing method
   -> Some HashAlgo        -- ^ Hashing algorithm
   -> Set StorePath        -- ^ References

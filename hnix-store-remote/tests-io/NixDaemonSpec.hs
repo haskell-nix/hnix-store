@@ -12,6 +12,8 @@ import Control.Monad.Catch (MonadMask)
 import Control.Monad.Conc.Class (MonadConc)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Crypto.Hash (SHA256)
+import Data.ByteString (ByteString)
+import Data.Dependent.Sum (DSum(..))
 import Data.Some (Some(Some))
 import Data.Text (Text)
 import Test.Hspec (ActionWith, Spec, SpecWith, around, describe, context)
@@ -24,6 +26,7 @@ import System.Nix.Build (BuildMode(..), BuildResult(..), BuildSuccess(..), Build
 import System.Nix.DerivedPath (DerivedPath(..))
 import System.Nix.ContentAddress (ContentAddressMethod(..))
 import System.Nix.StorePath (StoreDir(..), StorePath)
+import System.Nix.StorePath.ContentAddressed (makeFixedOutputPath)
 import System.Nix.StorePath.Metadata (Metadata(..))
 import System.Nix.Store.Remote
 import System.Nix.Store.Remote.MonadStore (RemoteStoreError(..))
@@ -32,6 +35,7 @@ import System.Posix.ByteString (RawFilePath)
 import System.Process (CreateProcess(..), ProcessHandle)
 import Control.Concurrent qualified
 import Control.Exception qualified
+import Crypto.Hash qualified
 import Data.ByteString.Char8 qualified
 import Data.Either qualified
 import Data.HashSet qualified
@@ -528,7 +532,22 @@ makeProtoSpec f flavor = around f $ do
         , missingNarSize = 0
         }
 
-  context "addToStore" $
+  context "addToStore" $ do
+    itRights "adds the raw bytes of a flat file" $ do
+      storeDir <- getStoreDir
+      let name = forceRight $ System.Nix.StorePath.mkStorePathName "flat-file"
+          content = "yolo" :: ByteString
+          digest = HashAlgo_SHA256 :=> Crypto.Hash.hash content
+      path <-
+        addToStore
+          name
+          ($ content)
+          ContentAddressMethod_Flat
+          (Some HashAlgo_SHA256)
+          mempty
+          RepairMode_DontRepair
+      path `shouldBe` makeFixedOutputPath storeDir ContentAddressMethod_Flat digest mempty name
+
     itRights "adds file to store" $ do
       fp <-
         liftIO
