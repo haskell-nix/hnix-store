@@ -16,7 +16,7 @@ import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck (Gen, arbitrary, forAll, suchThat)
 
 import System.Nix.Arbitrary ()
-import System.Nix.Build (BuildResult(..), BuildSuccess(..), BuildSuccessStatus(..))
+import System.Nix.Build (BuildFailure(..), BuildFailureStatus(..), BuildResult(..), BuildSuccess(..), BuildSuccessStatus(..))
 import System.Nix.Derivation.Traditional qualified
 import System.Nix.OutputName (mkOutputName)
 import System.Nix.Realisation (Realisation(..))
@@ -62,8 +62,15 @@ spec = parallel $ do
     prop "DSum HashAlgo Digest" $ roundtripS namedDigest
 
     describe "BuildResult" $ do
+      let isHashMismatch =
+            either ((== BuildFailureStatus_HashMismatch) . buildFailureStatus) (const False)
+            . buildResultStatus
+          -- HashMismatch is written as OutputRejected, so it doesn't roundtrip.
+          roundtrippingResult = arbitrary `suchThat` (not . isHashMismatch)
+
       prop "with realisation-with-path-not-hash" $ \sd pv ->
-        roundtripS (buildResult sd pv { protoVersion_features = Data.Set.singleton ProtoFeature_RealisationWithPathNotHash })
+        forAll roundtrippingResult $
+          roundtripS (buildResult sd pv { protoVersion_features = Data.Set.singleton ProtoFeature_RealisationWithPathNotHash })
 
       let withoutFeature = ProtoVersion 1 37 mempty
           outputPath =
@@ -75,7 +82,7 @@ spec = parallel $ do
           derivationHash = Data.Text.replicate 64 "0"
           encodedIntLength = 8
 
-      prop "without realisation-with-path-not-hash, except for signatures" $ \sd result ->
+      prop "without realisation-with-path-not-hash, except for signatures" $ \sd -> forAll roundtrippingResult $ \result ->
         roundtripS (buildResult sd withoutFeature) result
           { buildResultStatus =
               fmap
@@ -106,6 +113,12 @@ spec = parallel $ do
                   <> "!out\",\"outPath\":\"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo\",\"signatures\":[\"key:c2lnbmF0dXJl\"]}")
         runG serializer (beforeBuiltOutputs <> builtOutputs)
           `shouldBe` Right (withBuiltOutputs oneOutput result)
+
+      prop "writes HashMismatch as OutputRejected" $ \sd result failure -> do
+        let encodeFailure status =
+              runP (buildResult sd withoutFeature) result
+                { buildResultStatus = Left failure { buildFailureStatus = status } }
+        encodeFailure BuildFailureStatus_HashMismatch `shouldBe` encodeFailure BuildFailureStatus_OutputRejected
 
       prop "rejects an invalid tag of an optional CPU time" $ \sd result -> do
         let serializer = buildResult sd withoutFeature

@@ -8,6 +8,7 @@
 * Changes:
    * The handshake fails with `RemoteStoreError_ClientVersionTooOld` if the client offers a protocol version older than 1.37, instead of waiting for fields that the daemon doesn't send
    * `buildResult` reads and writes the CPU times and both formats of the built outputs, and no longer needs the `realisation-with-path-not-hash` feature, which Nix 2.34 doesn't have. `buildDerivation` misread the replies of current daemons. Without the feature, the signatures of the built outputs are ignored, as in Nix 2.35. Reading fails with the new `SError_OptionalInvalidTag` if the tag before a CPU time is neither 0 nor 1.
+   * `buildResult` writes `BuildFailureStatus_HashMismatch` as `OutputRejected`, since the protocol doesn't have a number for it
    * `buildDerivation` fails with `RemoteStoreError_DynamicDerivationInput` instead of a parse error if an input is an output of a dynamic derivation
    * The `AddIndirectRoot` request takes the absolute path of a symlink, as a `RawFilePath`, instead of a `StorePath`. `addIndirectRoot` still takes a `StorePath`.
 

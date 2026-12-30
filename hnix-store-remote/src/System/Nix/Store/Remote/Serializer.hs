@@ -1575,7 +1575,6 @@ buildResult storeDir pv = Serializer
     wireToStatus 12 = Left BuildFailureStatus_NotDeterministic
     wireToStatus 13 = Right BuildSuccessStatus_ResolvesToAlreadyValid
     wireToStatus 14 = Left BuildFailureStatus_NoSubstituters
-    wireToStatus 15 = Left BuildFailureStatus_HashMismatch
     wireToStatus _ = Left BuildFailureStatus_MiscFailure
 
     -- Convert success status to wire format
@@ -1598,7 +1597,9 @@ buildResult storeDir pv = Serializer
     failureStatusToWire BuildFailureStatus_LogLimitExceeded = 11
     failureStatusToWire BuildFailureStatus_NotDeterministic = 12
     failureStatusToWire BuildFailureStatus_NoSubstituters = 14
-    failureStatusToWire BuildFailureStatus_HashMismatch = 15
+    -- The protocol doesn't have a number for HashMismatch, so Nix writes it
+    -- as OutputRejected.
+    failureStatusToWire BuildFailureStatus_HashMismatch = 5
 
 -- *** GCResult
 
