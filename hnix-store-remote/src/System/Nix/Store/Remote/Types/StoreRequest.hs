@@ -31,6 +31,7 @@ import System.Nix.Store.Remote.Types.Query.Missing (Missing)
 import System.Nix.Store.Remote.Types.StoreText (StoreText)
 import System.Nix.Store.Remote.Types.SubstituteMode (SubstituteMode)
 import System.Nix.Store.Remote.Types.SuccessCodeReply (SuccessCodeReply)
+import System.Posix.ByteString (RawFilePath)
 
 data StoreRequest :: Type -> Type where
   -- | Add @NarSource@ to the store.
@@ -77,8 +78,12 @@ data StoreRequest :: Type -> Type where
     -> Set Signature
     -> StoreRequest SuccessCodeReply
 
+  -- | Register a symlink as an indirect garbage collector root. The
+  -- symlink has to point to a store path, and its own path has to be
+  -- absolute. The store path stays alive as long as the symlink points
+  -- to it.
   AddIndirectRoot
-    :: StorePath
+    :: RawFilePath
     -> StoreRequest SuccessCodeReply
 
   -- | Add temporary garbage collector root.
@@ -95,6 +100,13 @@ data StoreRequest :: Type -> Type where
     :: Set DerivedPath
     -> BuildMode
     -> StoreRequest SuccessCodeReply
+
+  -- | Like @BuildPaths@, but reply with the result of each path instead of
+  -- failing when a build fails.
+  BuildPathsWithResults
+    :: Set DerivedPath
+    -> BuildMode
+    -> StoreRequest [(DerivedPath, BuildResult)]
 
   BuildDerivation
     :: StorePath
@@ -205,6 +217,7 @@ instance {-# OVERLAPPING #-} Eq (Some StoreRequest) where
   Some (AddIndirectRoot a) == Some (AddIndirectRoot a') = a == a'
   Some (AddTempRoot a) == Some (AddTempRoot a') = a == a'
   Some (BuildPaths a b) == Some (BuildPaths a' b') = (a, b) == (a', b')
+  Some (BuildPathsWithResults a b) == Some (BuildPathsWithResults a' b') = (a, b) == (a', b')
   Some (BuildDerivation a b c) == Some (BuildDerivation a' b' c') = (a, b, c) == (a', b', c')
   Some (CollectGarbage a) == Some (CollectGarbage a') = a == a'
   Some (EnsurePath a) == Some (EnsurePath a') = a == a'

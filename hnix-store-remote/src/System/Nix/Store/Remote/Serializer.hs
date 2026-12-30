@@ -111,6 +111,7 @@ import Control.Monad.Trans.Except (ExceptT(..), runExceptT, withExceptT)
 import Crypto.Hash (Digest, HashAlgorithm, SHA256)
 import Data.Aeson (FromJSON, ToJSON)
 import Data.Aeson qualified
+import Data.Aeson.Types qualified
 import Data.Attoparsec.Text qualified
 import Data.Bifunctor qualified
 import Data.Bits qualified
@@ -135,6 +136,7 @@ import Data.Set qualified
 import Data.Some (Some(Some))
 import Data.Some qualified
 import Data.Text (Text)
+import Data.String qualified
 import Data.Text qualified
 import Data.Text.Encoding qualified
 import Data.Text.Lazy qualified
@@ -202,6 +204,7 @@ data SError
   | SError_JSONDecoding String
   | SError_NarHashMustBeSHA256
   | SError_Name InvalidNameError
+  | SError_OptionalInvalidTag Word64
   | SError_Path InvalidPathError
   | SError_Signature String
   | SError_SingleDerivedPathInvalidTag Word64
@@ -1105,7 +1108,7 @@ storeRequest storeDir _pv = Serializer
         pure $ Some (AddSignatures path signatures)
 
       WorkerOp_AddIndirectRoot -> mapGetE $ do
-        Some . AddIndirectRoot <$> getS (storePath storeDir)
+        Some . AddIndirectRoot <$> getS byteString
 
       WorkerOp_AddTempRoot -> mapGetE $ do
         Some . AddTempRoot <$> getS (storePath storeDir)
@@ -1114,6 +1117,11 @@ storeRequest storeDir _pv = Serializer
         derived <- getS (set $ derivedPath storeDir)
         buildMode' <- getS buildMode
         pure $ Some (BuildPaths derived buildMode')
+
+      WorkerOp_BuildPathsWithResults -> mapGetE $ do
+        derived <- getS (set $ derivedPath storeDir)
+        buildMode' <- getS buildMode
+        pure $ Some (BuildPathsWithResults derived buildMode')
 
       WorkerOp_BuildDerivation -> mapGetE $ do
         path <- getS $ storePath storeDir
@@ -1203,7 +1211,6 @@ storeRequest storeDir _pv = Serializer
 
       w@WorkerOp_AddBuildLog -> notYet w
       w@WorkerOp_AddMultipleToStore -> notYet w
-      w@WorkerOp_BuildPathsWithResults -> notYet w
       w@WorkerOp_ClearFailedPaths -> notYet w
       w@WorkerOp_ExportPath -> notYet w
       w@WorkerOp_HasSubstitutes -> notYet w
@@ -1262,7 +1269,7 @@ storeRequest storeDir _pv = Serializer
 
       Some (AddIndirectRoot path) -> do
         putS workerOp WorkerOp_AddIndirectRoot
-        putS (storePath storeDir) path
+        putS byteString path
 
       Some (AddTempRoot path) -> do
         putS workerOp WorkerOp_AddTempRoot
@@ -1270,6 +1277,12 @@ storeRequest storeDir _pv = Serializer
 
       Some (BuildPaths derived buildMode') -> do
         putS workerOp WorkerOp_BuildPaths
+
+        putS (set $ derivedPath storeDir) derived
+        putS buildMode buildMode'
+
+      Some (BuildPathsWithResults derived buildMode') -> do
+        putS workerOp WorkerOp_BuildPathsWithResults
 
         putS (set $ derivedPath storeDir) derived
         putS buildMode buildMode'
@@ -1435,7 +1448,7 @@ buildResult
   :: StoreDir
   -> ProtoVersion
   -> NixSerializer ReplySError BuildResult
-buildResult _storeDir pv = Serializer
+buildResult storeDir pv = Serializer
   { getS = do
       statusWord <- mapGetER $ getS enum
       errorMessage <- mapGetER $ getS maybeText
@@ -1452,10 +1465,10 @@ buildResult _storeDir pv = Serializer
           end <- (\case x | x == t0 -> Nothing; x -> Just x) <$> getS time
           pure $ (tb, nondet, start, end)
 
-      Control.Monad.unless (hasFeature ProtoFeature_RealisationWithPathNotHash pv)
-        $ fail "missing required feature: realisation-with-path-not-hash"
-      parsedBuiltOutputs <-
-        getS (mapS (mapErrorS ReplySError_PrimGet outputName) realisation)
+      buildResultCpuUser <- mapGetER $ getS optionalMicroseconds
+      buildResultCpuSystem <- mapGetER $ getS optionalMicroseconds
+
+      parsedBuiltOutputs <- getS builtOutputs
 
       let buildResultStatus = case (wireToStatus statusWord, errorMessage) of
             (Right successStatus, _) -> Right $ BuildSuccess successStatus parsedBuiltOutputs
@@ -1464,8 +1477,6 @@ buildResult _storeDir pv = Serializer
 
       let buildResultStartTime' = Data.Maybe.fromMaybe t0 buildResultStartTime
           buildResultStopTime' = Data.Maybe.fromMaybe t0 buildResultStopTime
-          buildResultCpuUser = Nothing
-          buildResultCpuSystem = Nothing
 
       pure BuildResult
         { buildResultStatus = buildResultStatus
@@ -1487,12 +1498,73 @@ buildResult _storeDir pv = Serializer
       putS bool isNonDeterministic
       putS time buildResultStartTime
       putS time buildResultStopTime
-      let builtOutputs = case buildResultStatus of
-            Right (BuildSuccess _ bo) -> bo
-            Left _ -> mempty
-      putS (mapS (mapErrorS ReplySError_PrimGet outputName) realisation) builtOutputs
+      putS optionalMicroseconds buildResultCpuUser
+      putS optionalMicroseconds buildResultCpuSystem
+      putS builtOutputs $ case buildResultStatus of
+        Right (BuildSuccess _ bo) -> bo
+        Left _ -> mempty
   }
   where
+    -- Protocol versions before 1.37 don't have the CPU times, but the
+    -- handshake fails for those.
+    optionalMicroseconds :: NixSerializer SError (Maybe Word64)
+    optionalMicroseconds = Serializer
+      { getS = getS int >>= \case
+          0 -> pure Nothing
+          1 -> Just <$> getS int
+          tag -> throwError $ SError_OptionalInvalidTag tag
+      , putS = \case
+          Nothing -> putS (int @Word64) 0
+          Just microseconds -> putS (int @Word64) 1 >> putS int microseconds
+      }
+
+    builtOutputs :: NixSerializer ReplySError (Map OutputName Realisation)
+    builtOutputs =
+      mapErrorS ReplySError_PrimGet
+      $ if hasFeature ProtoFeature_RealisationWithPathNotHash pv
+        then mapS outputName unkeyedRealisation
+        else mapS' realisationWithDerivationHash
+
+    unkeyedRealisation :: NixSerializer SError Realisation
+    unkeyedRealisation = Serializer
+      { getS = Realisation <$> getS (storePath storeDir) <*> getS (set narSignature)
+      , putS = \Realisation{..} -> do
+          putS (storePath storeDir) realisationOutPath
+          putS (set narSignature) realisationSignatures
+      }
+
+    -- The key is @sha256:<hash of the derivation>!<output name>@, and the
+    -- value is a JSON object. Like Nix 2.35, we only use the output's name
+    -- and path, and write zeros as the hash, which 'BuildResult' doesn't
+    -- contain.
+    realisationWithDerivationHash :: NixSerializer SError (OutputName, Realisation)
+    realisationWithDerivationHash = Serializer
+      { getS = do
+          key <- getS text
+          name <-
+            either (throwError . SError_Name) pure
+            $ System.Nix.OutputName.mkOutputName
+            $ Data.Text.drop 1 $ Data.Text.dropWhile (/= '!') key
+          value <- getS json
+          outPath <-
+            either (throwError . SError_JSONDecoding) pure
+            $ Data.Aeson.Types.parseEither
+                (Data.Aeson.withObject "Realisation" (Data.Aeson..: Data.String.fromString "outPath"))
+                value
+          pure (name, Realisation { realisationOutPath = outPath, realisationSignatures = mempty })
+      , putS = \(name, Realisation{..}) -> do
+          let key =
+                Data.Text.pack "sha256:"
+                <> Data.Text.replicate 64 (Data.Text.pack "0")
+                <> Data.Text.pack "!"
+                <> System.Nix.OutputName.outputNameToText name
+          putS text key
+          putS json $ Data.Aeson.object
+            [ Data.String.fromString "id" Data.Aeson..= key
+            , Data.String.fromString "outPath" Data.Aeson..= realisationOutPath
+            ]
+      }
+
     t0 :: UTCTime
     t0 = Data.Time.Clock.POSIX.posixSecondsToUTCTime 0
 
@@ -1513,7 +1585,6 @@ buildResult _storeDir pv = Serializer
     wireToStatus 12 = Left BuildFailureStatus_NotDeterministic
     wireToStatus 13 = Right BuildSuccessStatus_ResolvesToAlreadyValid
     wireToStatus 14 = Left BuildFailureStatus_NoSubstituters
-    wireToStatus 15 = Left BuildFailureStatus_HashMismatch
     wireToStatus _ = Left BuildFailureStatus_MiscFailure
 
     -- Convert success status to wire format
@@ -1536,7 +1607,9 @@ buildResult _storeDir pv = Serializer
     failureStatusToWire BuildFailureStatus_LogLimitExceeded = 11
     failureStatusToWire BuildFailureStatus_NotDeterministic = 12
     failureStatusToWire BuildFailureStatus_NoSubstituters = 14
-    failureStatusToWire BuildFailureStatus_HashMismatch = 15
+    -- The protocol doesn't have a number for HashMismatch, so Nix writes it
+    -- as OutputRejected.
+    failureStatusToWire BuildFailureStatus_HashMismatch = 5
 
 -- *** GCResult
 

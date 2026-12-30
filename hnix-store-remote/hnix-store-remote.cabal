@@ -76,6 +76,7 @@ library
     , System.Nix.Store.Remote.Arbitrary
     , System.Nix.Store.Remote.Client
     , System.Nix.Store.Remote.Client.Core
+    , System.Nix.Store.Remote.FileSystem
     , System.Nix.Store.Remote.Logger
     , System.Nix.Store.Remote.MonadStore
     , System.Nix.Store.Remote.Serializer
@@ -122,6 +123,7 @@ library
 --    , directory
     , dlist >= 1.0
     , exceptions
+    , filepath
     , generic-arbitrary < 1.1
     , hashable
     , lattices
@@ -174,7 +176,9 @@ test-suite remote
   other-modules:
       Data.SerializerSpec
       EnumSpec
+      FileSystemSpec
       NixSerializerSpec
+      StoreConnectionSpec
   build-tool-depends:
     hspec-discover:hspec-discover
   build-depends:
@@ -183,11 +187,16 @@ test-suite remote
     , hnix-store-remote
     , hnix-store-tests
     , hnix-store-aterm
+    , bytestring
     , containers
     , crypton
+    , directory
+    , filepath
     , some > 1.0.5 && < 2
     , hspec
     , QuickCheck
+    , temporary
+    , text
     , time
     , transformers
 

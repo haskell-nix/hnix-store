@@ -6,7 +6,9 @@ module System.Nix.Store.Remote.Client
   , addSignatures
   , addTempRoot
   , addIndirectRoot
+  , addPermRoot
   , buildPaths
+  , buildPathsWithResults
   , buildDerivation
   , collectGarbage
   , ensurePath
@@ -30,7 +32,8 @@ module System.Nix.Store.Remote.Client
   , module System.Nix.Store.Remote.Client.Core
   ) where
 
-import Control.Monad (void, when)
+import Control.Exception (IOException, SomeException(..), try, tryJust)
+import Control.Monad (guard, unless, void, when)
 import Control.Monad.Except (throwError)
 import Data.ByteString (ByteString)
 import Data.HashSet (HashSet)
@@ -49,6 +52,7 @@ import System.Nix.OutputName (OutputName)
 import System.Nix.Signature (Signature)
 import System.Nix.StorePath (StorePath, StorePathHashPart, StorePathName)
 import System.Nix.StorePath.Metadata (Metadata)
+import System.Nix.Store.Remote.FileSystem (canonicalAbsolutePath, replaceSymbolicLink)
 import System.Nix.Store.Remote.MonadStore
 import System.Nix.Store.Remote.Types.GC (GCOptions, GCResult, GCRoot)
 import System.Nix.Store.Remote.Types.CheckMode (CheckMode)
@@ -63,15 +67,24 @@ import System.Nix.Store.Types (RepairMode(..))
 
 import Control.Monad.IO.Class qualified
 import Data.Attoparsec.Text qualified
+import Data.ByteString qualified
+import Data.ByteString.Char8 qualified
 import Data.Text.IO qualified
+import System.IO.Error qualified
 import System.Nix.Derivation qualified
 import System.Nix.StorePath qualified
+import System.Posix.ByteString (RawFilePath)
+import System.Posix.ByteString qualified
 
--- | Add `NarSource` to the store
+-- | Add a file or a directory to the store.
+--
+-- The `NarSource` has to provide a NAR for `ContentAddressMethod_NixArchive`,
+-- but the raw bytes of the file for `ContentAddressMethod_Flat` and
+-- `ContentAddressMethod_Text`.
 addToStore
   :: MonadRemoteStore m
   => StorePathName        -- ^ Name part of the newly created `StorePath`
-  -> NarSource IO         -- ^ Provide nar stream
+  -> NarSource IO         -- ^ Contents in the format of the `ContentAddressMethod`
   -> ContentAddressMethod -- ^ Content addressing method
   -> Some HashAlgo        -- ^ Hashing algorithm
   -> Set StorePath        -- ^ References
@@ -147,12 +160,65 @@ addTempRoot
   -> m ()
 addTempRoot = void . doReq . AddTempRoot
 
--- | Add indirect garbage collector root.
+-- | Register the store path itself as a garbage collector root, which stays
+-- until its link in the daemon's @gcroots/auto@ directory is deleted. Use
+-- 'addPermRoot' for a root that goes away with a symlink of your own.
 addIndirectRoot
   :: MonadRemoteStore m
   => StorePath
   -> m ()
-addIndirectRoot = void . doReq . AddIndirectRoot
+addIndirectRoot path = do
+  storeDir <- getStoreDir
+  void
+    $ doReq
+    $ AddIndirectRoot
+    $ System.Nix.StorePath.storePathToRawFilePath storeDir path
+
+-- | Create a symlink to the store path, and missing parent directories, and
+-- register it as an indirect garbage collector root. Returns the symlink's
+-- absolute path. Replaces an existing symlink into the store, but fails if
+-- any other file exists at the path, or if the path is in the store.
+addPermRoot
+  :: MonadRemoteStore m
+  => StorePath
+  -> RawFilePath
+  -> m RawFilePath
+addPermRoot storePath link = do
+  storeDir <- getStoreDir
+  let isInStore = Data.ByteString.isPrefixOf
+        (System.Nix.StorePath.unStoreDir storeDir <> Data.ByteString.Char8.pack "/")
+  gcRoot <- liftFileSystem $ canonicalAbsolutePath link
+  when (isInStore gcRoot) $
+    throwError $ RemoteStoreError_GCRootInStore gcRoot
+
+  addTempRoot storePath
+
+  existingFile <-
+    liftFileSystem
+    $ tryJust (guard . System.IO.Error.isDoesNotExistError)
+    $ System.Posix.ByteString.getSymbolicLinkStatus gcRoot
+  case existingFile of
+    Left () -> pure ()
+    Right status -> do
+      linksIntoStore <-
+        if System.Posix.ByteString.isSymbolicLink status
+        then isInStore <$> liftFileSystem (System.Posix.ByteString.readSymbolicLink gcRoot)
+        else pure False
+      unless linksIntoStore $
+        throwError $ RemoteStoreError_GCRootExists gcRoot
+
+  liftFileSystem
+    $ replaceSymbolicLink
+        (System.Nix.StorePath.storePathToRawFilePath storeDir storePath)
+        gcRoot
+  _ <- doReq $ AddIndirectRoot gcRoot
+  pure gcRoot
+ where
+  liftFileSystem action =
+    Control.Monad.IO.Class.liftIO (try action)
+    >>= either
+          (\ioException -> throwError $ RemoteStoreError_IOException $ SomeException (ioException :: IOException))
+          pure
 
 -- | Build a derivation available at @StorePath@
 buildDerivation
@@ -167,7 +233,7 @@ buildDerivation sp mode = do
     $ Data.Text.IO.readFile
     $ System.Nix.StorePath.storePathToFilePath sd sp
   case Data.Attoparsec.Text.parseOnly
-    (System.Nix.Derivation.ATerm.parseTraditionalDerivation sd) drvContents of
+    (System.Nix.Derivation.ATerm.parseDerivation sd) drvContents of
       Left e -> throwError $ RemoteStoreError_DerivationParse e
       Right drv -> do
         let name = System.Nix.StorePath.storePathName sp
@@ -177,12 +243,17 @@ buildDerivation sp mode = do
           of
            Nothing -> throwError $ RemoteStoreError_DerivationParse "TODO get error"
            Just os -> pure os
+        -- BuildDerivation only takes store paths as inputs.
+        sources <- case
+          System.Nix.Derivation.Traditional.inputsToTraditional $
+            System.Nix.Derivation.Traditional.anonInputs drv
+          of
+           Left inputDerivation -> throwError $ RemoteStoreError_DynamicDerivationInput inputDerivation
+           Right inputs -> pure $ System.Nix.Derivation.Traditional.traditionalSrcs inputs
         let drv' = System.Nix.Derivation.Traditional.withName name $
               drv
                 { System.Nix.Derivation.Traditional.anonOutputs = outputs
-                , System.Nix.Derivation.Traditional.anonInputs =
-                    System.Nix.Derivation.Traditional.traditionalSrcs
-                      (System.Nix.Derivation.Traditional.anonInputs drv)
+                , System.Nix.Derivation.Traditional.anonInputs = sources
                 }
         doReq (BuildDerivation sp drv' mode)
 
@@ -195,6 +266,15 @@ buildPaths
   -> BuildMode
   -> m ()
 buildPaths a b = (void . doReq) (BuildPaths a b)
+
+-- | Like 'buildPaths', but return the result of each path instead of
+-- throwing an error when a build fails.
+buildPathsWithResults
+  :: MonadRemoteStore m
+  => Set DerivedPath
+  -> BuildMode
+  -> m [(DerivedPath, BuildResult)]
+buildPathsWithResults a b = doReq (BuildPathsWithResults a b)
 
 collectGarbage
   :: MonadRemoteStore m

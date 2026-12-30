@@ -6,7 +6,8 @@
 
 module System.Nix.Derivation.ATerm.Builder
     ( -- * Builder
-      buildTraditionalDerivation
+      buildDerivation
+    , buildTraditionalDerivation
     , buildTraditionalDerivationWith
     , buildFreeformDerivationOutput
     , buildTraditionalDerivationInputs
@@ -16,9 +17,13 @@ import Data.Map (Map)
 import Data.Set (Set)
 import Data.Text (Text)
 import Data.Text.Lazy.Builder (Builder)
+import Data.These (fromThese)
 import Data.Vector (Vector)
 import System.Nix.Derivation
-    ( FreeformDerivationOutput(..)
+    ( ChildNode(..)
+    , DerivationInputs(..)
+    , DerivedPathMap(..)
+    , FreeformDerivationOutput(..)
     , FreeformDerivationOutputs
     )
 import System.Nix.Derivation.Traditional
@@ -26,31 +31,60 @@ import System.Nix.StorePath
 import System.Nix.OutputName
 
 import Data.Map qualified
+import Data.Map.Monoidal qualified
 import Data.Set qualified
 import Data.Text qualified
 import Data.Text.Lazy.Builder qualified
 import Data.Vector qualified
 
--- | Render a derivation as a `Builder`
+-- | Render a derivation as a `Builder`. Writes
+-- @DrvWithVersion("xp-dyn-drv",...)@ if an input is an output of a
+-- dynamic derivation, and @Derive(...)@ otherwise.
+buildDerivation
+    :: StoreDir
+    -> TraditionalDerivation' DerivationInputs FreeformDerivationOutputs
+    -> Builder
+buildDerivation sd drv
+    | hasDynamicInputs = "DrvWithVersion(" <> string "xp-dyn-drv" <> "," <> fields
+    | otherwise = "Derive(" <> fields
+  where
+    fields =
+        buildDerivationFields
+            (buildDerivationInputs sd)
+            (\_ -> buildFreeformDerivationOutput sd)
+            drv
+
+    hasDynamicInputs = any isDynamic (unDerivedPathMap (drvs (anonInputs drv)))
+
+    isDynamic (ChildNode node) = not $ null $ snd $ fromThese mempty mempty node
+
+-- | Render a derivation in the @Derive(...)@ format
 buildTraditionalDerivation
     :: StoreDir
     -> TraditionalDerivation' TraditionalDerivationInputs FreeformDerivationOutputs
     -> Builder
-buildTraditionalDerivation sd =
-    buildTraditionalDerivationWith
-        (buildTraditionalDerivationInputs sd)
-        (\_ -> buildFreeformDerivationOutput sd)
+buildTraditionalDerivation sd drv =
+    buildDerivation sd drv { anonInputs = inputsFromTraditional (anonInputs drv) }
+{-# DEPRECATED buildTraditionalDerivation "Use buildDerivation instead" #-}
 
--- | Render a derivation as a `Builder` using custom
--- renderer for storePaths, texts, outputNames and derivation inputs/outputs
+-- | Like 'buildTraditionalDerivation', with custom renderers for the
+-- derivation's inputs and outputs
 buildTraditionalDerivationWith
     :: (drvInputs -> Builder)
     -> (OutputName -> drvOutput -> Builder)
     -> TraditionalDerivation' drvInputs (Map OutputName drvOutput)
     -> Builder
-buildTraditionalDerivationWith drvInputs drvOutput (TraditionalDerivation {..}) =
-        "Derive("
-    <>  mapOf keyValue0 anonOutputs
+buildTraditionalDerivationWith drvInputs drvOutput drv =
+    "Derive(" <> buildDerivationFields drvInputs drvOutput drv
+
+-- | Render everything after @Derive(@ or @DrvWithVersion("xp-dyn-drv",@
+buildDerivationFields
+    :: (drvInputs -> Builder)
+    -> (OutputName -> drvOutput -> Builder)
+    -> TraditionalDerivation' drvInputs (Map OutputName drvOutput)
+    -> Builder
+buildDerivationFields drvInputs drvOutput (TraditionalDerivation {..}) =
+        mapOf keyValue0 anonOutputs
     <>  ","
     <>  drvInputs anonInputs
     <>  ","
@@ -93,22 +127,46 @@ buildFreeformDerivationOutput storeDir =
   )
   . renderRawDerivationOutput storeDir
 
--- | Render a @TraditionalDerivationInputs@ as a `Builder` using custom
--- renderer for storePaths and output names
+-- | Render a @TraditionalDerivationInputs@ as a `Builder`
 buildTraditionalDerivationInputs
     :: StoreDir
     -> TraditionalDerivationInputs
     -> Builder
-buildTraditionalDerivationInputs storeDir (TraditionalDerivationInputs {..}) =
-        mapOf keyValue traditionalDrvs
+buildTraditionalDerivationInputs storeDir =
+    buildDerivationInputs storeDir . inputsFromTraditional
+
+buildDerivationInputs
+    :: StoreDir
+    -> DerivationInputs
+    -> Builder
+buildDerivationInputs storeDir (DerivationInputs {..}) =
+        listOf input (Data.Map.Monoidal.toList (unDerivedPathMap drvs))
     <>  ","
-    <>  setOf (storePath storeDir) traditionalSrcs
+    <>  setOf (storePath storeDir) srcs
   where
-    keyValue (key, value) =
+    input (drvPath, node) =
             "("
-        <>  storePath storeDir key
+        <>  storePath storeDir drvPath
         <>  ","
-        <>  setOf buildOutputName value
+        <>  childNode node
+        <>  ")"
+
+    childNode (ChildNode node)
+        | null children = setOf buildOutputName outputNames
+        | otherwise =
+                "("
+            <>  setOf buildOutputName outputNames
+            <>  ","
+            <>  listOf child (Data.Map.Monoidal.toList children)
+            <>  ")"
+      where
+        (outputNames, children) = fromThese mempty mempty node
+
+    child (outputName, node) =
+            "("
+        <>  buildOutputName outputName
+        <>  ","
+        <>  childNode node
         <>  ")"
 
 mapOf :: ((k, v) -> Builder) -> Map k v -> Builder

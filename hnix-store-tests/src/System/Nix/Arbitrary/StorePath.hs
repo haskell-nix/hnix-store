@@ -15,7 +15,7 @@ import System.Nix.StorePath (StoreDir(..)
   )
 import System.Nix.StorePath qualified
 
-import Test.QuickCheck (Arbitrary(arbitrary), choose, elements, oneof, vectorOf)
+import Test.QuickCheck (Arbitrary(arbitrary), choose, elements, oneof, suchThatMap, vectorOf)
 
 instance Arbitrary StoreDir where
   arbitrary =
@@ -31,16 +31,12 @@ instance Arbitrary StorePath where
 
 instance Arbitrary StorePathName where
   arbitrary =
-      either undefined id
-    . System.Nix.StorePath.mkStorePathName
-    . Data.Text.pack <$> ((:) <$> s1 <*> limited sn)
+    text `suchThatMap` (either (const Nothing) Just . System.Nix.StorePath.mkStorePathName)
    where
-    alphanum = ['a' .. 'z'] <> ['A' .. 'Z'] <> ['0' .. '9']
-    s1 = elements $ alphanum <> "+-_?="
-    sn = elements $ alphanum <> "+-._?="
-    limited n = do
-      k <- choose (0, 210)
-      vectorOf k n
+    text = do
+      nameLength <- choose (1, System.Nix.StorePath.storePathNameMaxLength)
+      Data.Text.pack <$> vectorOf nameLength (elements validCharacters)
+    validCharacters = ['a' .. 'z'] <> ['A' .. 'Z'] <> ['0' .. '9'] <> "+-._?="
 
 instance Arbitrary StorePathHashPart where
   arbitrary =

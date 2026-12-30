@@ -12,6 +12,8 @@ import Control.Monad.Catch (MonadMask)
 import Control.Monad.Conc.Class (MonadConc)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Crypto.Hash (SHA256)
+import Data.ByteString (ByteString)
+import Data.Dependent.Sum (DSum(..))
 import Data.Some (Some(Some))
 import Data.Text (Text)
 import Test.Hspec (ActionWith, Spec, SpecWith, around, describe, context)
@@ -20,16 +22,20 @@ import Test.Hspec.Nix (forceRight)
 import System.FilePath ((</>))
 import System.Linux.Namespaces (Namespace(..), GroupMapping(..), UserMapping(..))
 import System.Nix.Hash (HashAlgo(HashAlgo_SHA256))
-import System.Nix.Build (BuildMode(..))
+import System.Nix.Build (BuildMode(..), BuildResult(..), BuildSuccess(..), BuildSuccessStatus(..))
 import System.Nix.DerivedPath (DerivedPath(..))
 import System.Nix.ContentAddress (ContentAddressMethod(..))
 import System.Nix.StorePath (StoreDir(..), StorePath)
+import System.Nix.StorePath.ContentAddressed (makeFixedOutputPath)
 import System.Nix.StorePath.Metadata (Metadata(..))
 import System.Nix.Store.Remote
+import System.Nix.Store.Remote.MonadStore (RemoteStoreError(..))
 import System.Nix.Store.Remote.Server (WorkerHelper)
+import System.Posix.ByteString (RawFilePath)
 import System.Process (CreateProcess(..), ProcessHandle)
 import Control.Concurrent qualified
 import Control.Exception qualified
+import Crypto.Hash qualified
 import Data.ByteString.Char8 qualified
 import Data.Either qualified
 import Data.HashSet qualified
@@ -285,6 +291,23 @@ withPath action = do
       RepairMode_DontRepair
   action path
 
+-- | Create the symlink @indirect-root@ in the working directory, which points
+-- to the store path, and add it as an indirect root
+addSymlinkAsRoot
+  :: MonadRemoteStore m
+  => StorePath
+  -> m RawFilePath
+addSymlinkAsRoot path = do
+  storeDir <- getStoreDir
+  symlink <- liftIO $ System.Directory.makeAbsolute "indirect-root"
+  liftIO $
+    System.Directory.createFileLink
+      (System.Nix.StorePath.storePathToFilePath storeDir path)
+      symlink
+  let rawSymlink = Data.ByteString.Char8.pack symlink
+  _ <- doReq $ AddIndirectRoot rawSymlink
+  pure rawSymlink
+
 -- | dummy path, adds <tmp>/dummy with "Hello World" contents
 dummy :: MonadRemoteStore m => m StorePath
 dummy = do
@@ -334,6 +357,23 @@ spec = do
       $ makeProtoSpec
           withManInTheMiddleNixDaemon
           SpecFlavor_MITM
+
+  describe "runStoreConnectionWithVersion" $ do
+    Test.Hspec.it "offers the given version in the handshake" $
+      withNixDaemon' $ \_tmpPath _storeDir storeConn -> do
+        let offeredVersion = ProtoVersion 1 37 mempty
+        (negotiatedVersion, _logs) <-
+          runStoreConnectionWithVersion offeredVersion storeConn getProtoVersion
+        either (Left . show) Right negotiatedVersion
+          `shouldBe` (Right offeredVersion :: Either String ProtoVersion)
+
+    Test.Hspec.it "fails if the given version is older than 1.37" $
+      withNixDaemon' $ \_tmpPath _storeDir storeConn -> do
+        (negotiatedVersion, _logs) <-
+          runStoreConnectionWithVersion (ProtoVersion 1 36 mempty) storeConn getProtoVersion
+        negotiatedVersion `Test.Hspec.shouldSatisfy` \case
+          Left RemoteStoreError_ClientVersionTooOld -> True
+          _ -> False
 
 data SpecFlavor
   = SpecFlavor_Direct
@@ -402,6 +442,44 @@ makeProtoSpec f flavor = around f $ do
   context "addIndirectRoot" $
     itRights "simple addition" $ withPath addIndirectRoot
 
+  context "AddIndirectRoot" $
+    itRights "adds a symlink as a root" $ withPath $ \path -> do
+      symlink <- addSymlinkAsRoot path
+      roots <- findRoots
+      Data.Map.lookup (GCRoot_Path symlink) roots `shouldBe` Just path
+
+  context "addPermRoot" $ do
+    itRights "creates the symlink and adds it as a root" $ withPath $ \path -> do
+      root <- addPermRoot path (Data.ByteString.Char8.pack "permanent-root")
+      absoluteRoot <- liftIO $ Data.ByteString.Char8.pack <$> System.Directory.makeAbsolute "permanent-root"
+      root `shouldBe` absoluteRoot
+      roots <- findRoots
+      Data.Map.lookup (GCRoot_Path absoluteRoot) roots `shouldBe` Just path
+
+    itRights "adds the path without .. as a root" $ withPath $ \path -> do
+      liftIO $ System.Directory.createDirectoryIfMissing True "real/directory"
+      liftIO $ System.Directory.createDirectoryLink "real/directory" "link"
+      root <- addPermRoot path (Data.ByteString.Char8.pack "link/../permanent-root")
+      absoluteRoot <- liftIO $ Data.ByteString.Char8.pack <$> System.Directory.makeAbsolute "permanent-root"
+      root `shouldBe` absoluteRoot
+      roots <- findRoots
+      Data.Map.lookup (GCRoot_Path absoluteRoot) roots `shouldBe` Just path
+
+    itRights "replaces a root" $ withPath $ \path -> do
+      otherPath <- dummy
+      _ <- addPermRoot otherPath (Data.ByteString.Char8.pack "permanent-root")
+      root <- addPermRoot path (Data.ByteString.Char8.pack "permanent-root")
+      roots <- findRoots
+      Data.Map.lookup (GCRoot_Path root) roots `shouldBe` Just path
+
+    itLefts "refuses to replace a file" $ withPath $ \path -> do
+      liftIO $ writeFile "not-a-link" ""
+      addPermRoot path (Data.ByteString.Char8.pack "not-a-link")
+
+    itLefts "returns an error if it can't create the symlink" $ withPath $ \path -> do
+      liftIO $ writeFile "not-a-directory" ""
+      addPermRoot path (Data.ByteString.Char8.pack "not-a-directory/root")
+
   let toDerivedPathSet p = Data.Set.fromList [DerivedPath_Opaque p]
 
   context "buildPaths" $ do
@@ -413,6 +491,12 @@ makeProtoSpec f flavor = around f $ do
 
     itLefts "build Repair" $ withPath $ \path -> do
       buildPaths (toDerivedPathSet path) BuildMode_Repair
+
+  context "buildPathsWithResults" $
+    itRights "returns the result of a valid path" $ withPath $ \path -> do
+      results <- buildPathsWithResults (toDerivedPathSet path) BuildMode_Normal
+      [(derivedPath, fmap buildSuccessStatus (buildResultStatus result)) | (derivedPath, result) <- results]
+        `shouldBe` [(DerivedPath_Opaque path, Right BuildSuccessStatus_AlreadyValid)]
 
   context "roots" $ context "findRoots" $ do
     itRights "empty roots" (findRoots `shouldReturn` mempty)
@@ -448,7 +532,22 @@ makeProtoSpec f flavor = around f $ do
         , missingNarSize = 0
         }
 
-  context "addToStore" $
+  context "addToStore" $ do
+    itRights "adds the raw bytes of a flat file" $ do
+      storeDir <- getStoreDir
+      let name = forceRight $ System.Nix.StorePath.mkStorePathName "flat-file"
+          content = "yolo" :: ByteString
+          digest = HashAlgo_SHA256 :=> Crypto.Hash.hash content
+      path <-
+        addToStore
+          name
+          ($ content)
+          ContentAddressMethod_Flat
+          (Some HashAlgo_SHA256)
+          mempty
+          RepairMode_DontRepair
+      path `shouldBe` makeFixedOutputPath storeDir ContentAddressMethod_Flat digest mempty name
+
     itRights "adds file to store" $ do
       fp <-
         liftIO

@@ -1,5 +1,18 @@
 # [next](https://github.com/haskell-nix/hnix-store/compare/remote-0.8.0.0...master) 2026-MM-DD
 
+* Additions:
+   * `buildPathsWithResults` and the `BuildPathsWithResults` request, which return the result of each path instead of failing when a build fails
+   * `runStoreConnectionWithVersion` and `runStoreSocketWithVersion`, which connect with a custom protocol version, for example `builderRpcV0`
+   * `storeSocketPathFromEnvironment`, `parseStoreConnection` and `storeConnectionFromEnvironment`, which find the daemon's socket from `NIX_DAEMON_SOCKET_PATH`, `NIX_STATE_DIR` and `NIX_REMOTE`. `StoreConnectionError` says why a URL can't be used.
+   * `addPermRoot`, which creates a symlink to a store path and adds it as an indirect garbage collector root, with the errors `RemoteStoreError_GCRootInStore` and `RemoteStoreError_GCRootExists`
+
+* Changes:
+   * The handshake fails with `RemoteStoreError_ClientVersionTooOld` if the client offers a protocol version older than 1.37, instead of waiting for fields that the daemon doesn't send
+   * `buildResult` reads and writes the CPU times and both formats of the built outputs, and no longer needs the `realisation-with-path-not-hash` feature, which Nix 2.34 doesn't have. `buildDerivation` misread the replies of current daemons. Without the feature, the signatures of the built outputs are ignored, as in Nix 2.35. Reading fails with the new `SError_OptionalInvalidTag` if the tag before a CPU time is neither 0 nor 1.
+   * `buildResult` writes `BuildFailureStatus_HashMismatch` as `OutputRejected`, since the protocol doesn't have a number for it
+   * `buildDerivation` fails with `RemoteStoreError_DynamicDerivationInput` instead of a parse error if an input is an output of a dynamic derivation
+   * The `AddIndirectRoot` request takes the absolute path of a symlink, as a `RawFilePath`, instead of a `StorePath`. `addIndirectRoot` still takes a `StorePath`.
+
 # [0.8.0.0](https://github.com/haskell-nix/hnix-store/compare/remote-0.7.0.0...remote-0.8.0.0) 2026-10-21
 
 * Changes:

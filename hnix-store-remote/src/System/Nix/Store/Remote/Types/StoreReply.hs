@@ -4,7 +4,9 @@ module System.Nix.Store.Remote.Types.StoreReply
 
 import Data.HashSet (HashSet)
 import Data.Map (Map)
+import Data.Serializer (tup)
 import System.Nix.Build (BuildResult)
+import System.Nix.DerivedPath (DerivedPath)
 import System.Nix.StorePath (StoreDir, StorePath, StorePathName)
 import System.Nix.StorePath.Metadata (Metadata)
 import System.Nix.Store.Remote.Serializer
@@ -33,6 +35,9 @@ instance StoreReply Bool where
 
 instance StoreReply BuildResult where
   getReplyS sd pv = buildResult sd pv
+
+instance StoreReply [(DerivedPath, BuildResult)] where
+  getReplyS sd pv = list (tup (mapPrimE (derivedPath sd)) (buildResult sd pv))
 
 instance StoreReply GCResult where
   getReplyS sd _ = gcResult sd

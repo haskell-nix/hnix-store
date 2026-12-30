@@ -21,6 +21,7 @@ module System.Nix.StorePath
   , InvalidNameError(..)
   , mkStorePathName
   , parseNameText
+  , storePathNameMaxLength
     -- * Reason why a path is not valid
   , InvalidPathError(..)
   , -- * Rendering out 'StorePath's
@@ -36,6 +37,7 @@ module System.Nix.StorePath
   , parseBasePathFromText
   , parsePath
   , parsePathFromText
+  , parsePathAndSubpathFromText
   , pathParser
     -- * Utilities for tests
   , unsafeMakeStorePath
@@ -98,9 +100,9 @@ instance Show StorePath where
 
 -- | The name portion of a Nix path.
 --
--- 'unStorePathName' must only contain a-zA-Z0-9+._?=-, can't start
--- with a -, and must have at least one character (i.e. it must match
--- 'storePathNameRegex').
+-- 'unStorePathName' must only contain a-zA-Z0-9+._?=-, must have between
+-- one and 'storePathNameMaxLength' characters, and its first
+-- dash-separated component can't be @.@ or @..@.
 newtype StorePathName = StorePathName
   { -- | Extract the contents of the name.
     unStorePathName :: Text
@@ -140,6 +142,7 @@ data InvalidNameError
   = EmptyName
   | NameTooLong Int
   | LeadingDot
+  -- ^ The first dash-separated component is @.@ or @..@
   | InvalidCharacters Text
   deriving (Eq, Generic, Hashable, Ord, Show)
 
@@ -163,9 +166,9 @@ parseNameText :: Text -> Either InvalidNameError Text
 parseNameText n
   | n == ""
     = Left EmptyName
-  | Data.Text.head n == '.'
+  | firstComponent == "." || firstComponent == ".."
     = Left LeadingDot
-  | nLength > 211
+  | nLength > storePathNameMaxLength
     = Left $ NameTooLong nLength
   | not $ Data.Text.null invalidCharacters
     = Left $ InvalidCharacters invalidCharacters
@@ -173,6 +176,7 @@ parseNameText n
  where
   invalidCharacters = Data.Text.filter (not . validStorePathNameChar) n
   nLength = Data.Text.length n
+  firstComponent = Data.Text.takeWhile (/= '-') n
 
 validStorePathNameChar :: Char -> Bool
 validStorePathNameChar c =
@@ -182,6 +186,11 @@ validStorePathNameChar c =
     , Data.Char.isDigit
     , (`elem` ("+-._?=" :: String))
     ]
+
+-- | The maximum length of a store path name or output name,
+-- @StorePath::MaxPathLen@ in Nix
+storePathNameMaxLength :: Int
+storePathNameMaxLength = 211
 
 -- | Copied from @RawFilePath@ in the @unix@ package, duplicated here
 -- to avoid the dependency.
@@ -320,6 +329,32 @@ parsePathFromText
   -> Either InvalidPathError StorePath
 parsePathFromText sd = parsePath' sd . Data.Text.unpack
 
+-- | Split a path in the store into its `StorePath` and the rest of the
+-- path, which is empty or starts with @/@
+parsePathAndSubpathFromText
+  :: StoreDir -- ^ expected @StoreDir@
+  -> Text
+  -> Either InvalidPathError (StorePath, Text)
+parsePathAndSubpathFromText expectedRoot path =
+  case Data.Text.stripPrefix (expectedRootT <> "/") path of
+    Nothing ->
+      Left $ RootDirMismatch
+        { rdMismatchExpected = expectedRoot
+        , rdMismatchGot =
+            StoreDir
+            . Data.ByteString.Char8.pack
+            . System.FilePath.takeDirectory
+            $ Data.Text.unpack path
+        }
+    Just pathRelativeToStore ->
+      let (baseName, subpath) = Data.Text.breakOn "/" pathRelativeToStore
+      in (\storePath -> (storePath, subpath)) <$> parseBasePathFromText baseName
+ where
+  expectedRootT =
+      Data.Text.pack
+    . Data.ByteString.Char8.unpack
+    $ unStoreDir expectedRoot
+
 -- | Attoparsec @StorePath@ @Parser@
 pathParser :: StoreDir -> Parser StorePath
 pathParser expectedRoot = do
@@ -345,8 +380,8 @@ pathParser expectedRoot = do
 
   c0 <-
     Data.Attoparsec.Text.Lazy.satisfy
-      (\c -> c /= '.' && validStorePathNameChar c)
-      <?> "Leading path name character is a dot or invalid character"
+      validStorePathNameChar
+      <?> "Leading path name character is invalid"
 
   rest <-
     Data.Attoparsec.Text.Lazy.takeWhile
