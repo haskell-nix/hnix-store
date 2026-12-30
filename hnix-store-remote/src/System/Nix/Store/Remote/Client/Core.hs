@@ -234,13 +234,14 @@ greetServer = do
 
   daemonVersion <- sockGetS protoVersion
 
-  when (not (ProtoVersion 1 37 mempty `leq` daemonVersion))
-    $ throwError RemoteStoreError_ClientVersionTooOld
-
   pv <- getProtoVersion
-  sockPutS protoVersion pv
 
   let leastCommonVersion = minVersionNumber daemonVersion pv
+
+  when (not (ProtoVersion 1 37 mempty `leq` leastCommonVersion))
+    $ throwError RemoteStoreError_ClientVersionTooOld
+
+  sockPutS protoVersion pv
 
   -- Feature exchange (>= 1.38)
   negotiatedFeatures <- if ProtoVersion 1 38 mempty `leq` leastCommonVersion

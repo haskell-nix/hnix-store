@@ -26,6 +26,7 @@ import System.Nix.ContentAddress (ContentAddressMethod(..))
 import System.Nix.StorePath (StoreDir(..), StorePath)
 import System.Nix.StorePath.Metadata (Metadata(..))
 import System.Nix.Store.Remote
+import System.Nix.Store.Remote.MonadStore (RemoteStoreError(..))
 import System.Nix.Store.Remote.Server (WorkerHelper)
 import System.Process (CreateProcess(..), ProcessHandle)
 import Control.Concurrent qualified
@@ -335,7 +336,7 @@ spec = do
           withManInTheMiddleNixDaemon
           SpecFlavor_MITM
 
-  describe "runStoreConnectionWithVersion" $
+  describe "runStoreConnectionWithVersion" $ do
     Test.Hspec.it "offers the given version in the handshake" $
       withNixDaemon' $ \_tmpPath _storeDir storeConn -> do
         let offeredVersion = ProtoVersion 1 37 mempty
@@ -343,6 +344,14 @@ spec = do
           runStoreConnectionWithVersion offeredVersion storeConn getProtoVersion
         either (Left . show) Right negotiatedVersion
           `shouldBe` (Right offeredVersion :: Either String ProtoVersion)
+
+    Test.Hspec.it "fails if the given version is older than 1.37" $
+      withNixDaemon' $ \_tmpPath _storeDir storeConn -> do
+        (negotiatedVersion, _logs) <-
+          runStoreConnectionWithVersion (ProtoVersion 1 36 mempty) storeConn getProtoVersion
+        negotiatedVersion `Test.Hspec.shouldSatisfy` \case
+          Left RemoteStoreError_ClientVersionTooOld -> True
+          _ -> False
 
 data SpecFlavor
   = SpecFlavor_Direct

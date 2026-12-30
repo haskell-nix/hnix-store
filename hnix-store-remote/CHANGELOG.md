@@ -4,6 +4,7 @@
    * `runStoreConnectionWithVersion` and `runStoreSocketWithVersion`, which connect with a custom protocol version, for example `builderRpcV0`
 
 * Changes:
+   * The handshake fails with `RemoteStoreError_ClientVersionTooOld` if the client offers a protocol version older than 1.37, instead of waiting for fields that the daemon doesn't send
    * `buildDerivation` fails with `RemoteStoreError_DynamicDerivationInput` instead of a parse error if an input is an output of a dynamic derivation
 
 # [0.8.0.0](https://github.com/haskell-nix/hnix-store/compare/remote-0.7.0.0...remote-0.8.0.0) 2026-10-21
